@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Roteiro Prático Completo - Capítulo 7: Virtualização e Contêineres
-# Compatibilidade: Ubuntu 24.04 LTS / Linux Mint 22.3
-# Arquivo de saída padrão: resultado.txt
-#   (caso já exista, gera automaticamente resultado_YYYYMMDD_HHMMSS.txt)
+# Laboratório Prático — Capítulo 7: Virtualização e Contêineres
+# Ambiente alvo: Ubuntu 24.04 LTS / Linux Mint 22.x (x86_64 com KVM e Docker)
 # ==============================================================================
 
 set -Eeuo pipefail
@@ -11,7 +9,6 @@ IFS=$'\n\t'
 umask 077
 export LC_ALL=C
 
-# Reexecuta com privilégios administrativos antes de abrir log/traps
 if [[ "${EUID}" -ne 0 ]]; then
     exec sudo -- bash "$0" "$@"
 fi
@@ -23,7 +20,7 @@ if [[ -z "$REAL_HOME" ]]; then
 fi
 
 # ------------------------------------------------------------------------------
-# Configurações ajustáveis
+# Parâmetros configuráveis via variáveis de ambiente
 # ------------------------------------------------------------------------------
 MIN_RAM_MIB="${MIN_RAM_MIB:-4096}"
 MIN_DISK_MIB="${MIN_DISK_MIB:-20480}"
@@ -40,7 +37,7 @@ GUEST_SSH_USER="${GUEST_SSH_USER:-root}"
 GUEST_SSH_KEY="${GUEST_SSH_KEY:-}"
 
 # ------------------------------------------------------------------------------
-# Arquivo de saída determinístico sem sobrescrita acidental
+# Log de execução (sem sobrescrever resultados anteriores)
 # ------------------------------------------------------------------------------
 DEFAULT_OUTPUT_FILE="resultado.txt"
 if [[ -n "${OUTPUT_FILE:-}" ]]; then
@@ -55,7 +52,7 @@ touch -- "$OUTPUT_FILE"
 exec > >(tee -a "$OUTPUT_FILE") 2>&1
 
 # ------------------------------------------------------------------------------
-# Estado do laboratório e rastreamento explícito de recursos criados
+# Estado global e recursos gerenciados pelo script
 # ------------------------------------------------------------------------------
 TAREFA_1_STATUS="FALHA"
 TAREFA_2_STATUS="FALHA"
@@ -69,7 +66,6 @@ CREATED_CONTAINER=0
 CLEANUP_DONE=0
 SUMMARY_PRINTED=0
 
-# Medições da VM logo após o boot (antes das Tarefas 3 e 4)
 BOOT_DOMMEMSTAT=""
 BOOT_GUEST_FREE=""
 BOOT_SYSTEMD=""
@@ -94,7 +90,7 @@ TEMP_FILES=(
 )
 
 # ------------------------------------------------------------------------------
-# Funções auxiliares de log, confirmação e permissões
+# Utilitários de log, interação e controle de VMs
 # ------------------------------------------------------------------------------
 log_ok()   { printf '[OK] %s\n' "$*"; }
 log_warn() { printf '[AVISO] %s\n' "$*"; }
@@ -112,7 +108,7 @@ confirm_continue() {
         esac
     else
         if [[ "${LAB_NONINTERACTIVE_YES:-0}" == "1" ]]; then
-            log_warn "Modo não interativo autorizado (LAB_NONINTERACTIVE_YES=1): prosseguindo."
+            log_warn "Modo não interativo (LAB_NONINTERACTIVE_YES=1): prosseguindo."
             return 0
         fi
         log_err "Execução sem terminal interativo para confirmar: $prompt"
@@ -175,22 +171,22 @@ print_final_summary() {
     SUMMARY_PRINTED=1
 
     printf '\n================================================================================\n'
-    printf 'Tarefas concluídas:\n'
-    printf 'Tarefa 1: %s\n' "$TAREFA_1_STATUS"
-    printf 'Tarefa 2: %s\n' "$TAREFA_2_STATUS"
-    printf 'Tarefa 3: %s\n' "$TAREFA_3_STATUS"
-    printf 'Tarefa 4: %s\n' "$TAREFA_4_STATUS"
-    printf 'Tarefa 5: %s\n' "$TAREFA_5_STATUS"
-    printf 'Arquivo de saída: %s\n' "$OUTPUT_FILE"
+    printf 'Resumo da Execução\n'
+    printf '  Tarefa 1: %s\n' "$TAREFA_1_STATUS"
+    printf '  Tarefa 2: %s\n' "$TAREFA_2_STATUS"
+    printf '  Tarefa 3: %s\n' "$TAREFA_3_STATUS"
+    printf '  Tarefa 4: %s\n' "$TAREFA_4_STATUS"
+    printf '  Tarefa 5: %s\n' "$TAREFA_5_STATUS"
+    printf '  Saída:    %s\n' "$OUTPUT_FILE"
 
     if [[ "$TAREFA_1_STATUS" == "OK" && \
           "$TAREFA_2_STATUS" == "OK" && \
           "$TAREFA_3_STATUS" == "OK" && \
           "$TAREFA_4_STATUS" == "OK" && \
           "$TAREFA_5_STATUS" == "OK" ]]; then
-        printf '\nLABORATÓRIO CONCLUÍDO COM SUCESSO!\n'
+        printf '\nLABORATÓRIO CONCLUÍDO COM SUCESSO.\n'
     else
-        printf '\nLABORATÓRIO FINALIZADO COM PENDÊNCIAS OU FALHAS (verifique o resumo acima).\n'
+        printf '\nLABORATÓRIO FINALIZADO COM PENDÊNCIAS OU FALHAS.\n'
     fi
     printf '================================================================================\n'
 }
@@ -203,9 +199,8 @@ cleanup() {
     fi
     CLEANUP_DONE=1
 
-    printf '\n[Limpeza] Iniciando desalocação controlada dos recursos criados pelo script...\n'
+    printf '\n[Limpeza] Removendo recursos temporários...\n'
 
-    # 1. Remover contêiner criado pelo script
     if [[ "$CREATED_CONTAINER" -eq 1 ]]; then
         if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fxq 'test_container'; then
             if docker rm -f test_container >/dev/null 2>&1; then
@@ -216,7 +211,6 @@ cleanup() {
         fi
     fi
 
-    # 2. Destruir e remover definição apenas das VMs criadas pelo script
     if [[ "$CREATED_VM_TCG" -eq 1 ]] && vm_exists "vm_tcg"; then
         if [[ "$(vm_state "vm_tcg")" == "running" ]]; then
             virsh destroy vm_tcg >/dev/null 2>&1 || log_warn "Falha ao encerrar vm_tcg."
@@ -231,7 +225,6 @@ cleanup() {
         virsh undefine vm_demo >/dev/null 2>&1 || log_warn "Falha ao remover definição de vm_demo."
     fi
 
-    # 3. Remover apenas arquivos temporários explícitos criados pelo script
     local f
     for f in "${TEMP_FILES[@]}"; do
         if [[ -n "$f" && -f "$f" ]]; then
@@ -242,34 +235,32 @@ cleanup() {
         rm -f -- "$GUEST_PASS_FILE"
     fi
 
-    # 4. Confirmar remoção dos recursos
     local leftover=0
     if [[ "$CREATED_CONTAINER" -eq 1 ]] && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -Fxq 'test_container'; then
-        log_warn "Contêiner 'test_container' ainda consta no Docker."
+        log_warn "Contêiner 'test_container' ainda presente no Docker."
         leftover=1
     fi
     if [[ "$CREATED_VM_DEMO" -eq 1 ]] && vm_exists "vm_demo"; then
-        log_warn "VM 'vm_demo' ainda consta no libvirt."
+        log_warn "VM 'vm_demo' ainda presente no libvirt."
         leftover=1
     fi
     if [[ "$CREATED_VM_TCG" -eq 1 ]] && vm_exists "vm_tcg"; then
-        log_warn "VM 'vm_tcg' ainda consta no libvirt."
+        log_warn "VM 'vm_tcg' ainda presente no libvirt."
         leftover=1
     fi
     for f in "${TEMP_FILES[@]}"; do
         if [[ -e "$f" ]]; then
-            log_warn "Arquivo temporário ainda presente: $f"
+            log_warn "Arquivo temporário remanescente: $f"
             leftover=1
         fi
     done
 
     if [[ "$leftover" -eq 0 ]]; then
-        log_ok "Limpeza confirmada: recursos temporários removidos e evidências preservadas em '$OUTPUT_FILE'."
+        log_ok "Recursos temporários removidos; log preservado em '$OUTPUT_FILE'."
     fi
 
     print_final_summary
 
-    # Ajusta dono do arquivo de resultado mantendo permissão restrita (0600)
     if [[ "$REAL_USER" != "root" && -f "$OUTPUT_FILE" ]]; then
         chown -- "${REAL_USER}:${REAL_USER}" "$OUTPUT_FILE" 2>/dev/null || true
     fi
@@ -281,14 +272,14 @@ cleanup() {
 on_error() {
     local line_no="$1"
     local cmd="$2"
-    log_err "Falha inesperada na linha ${line_no} ao executar: ${cmd}"
+    log_err "Falha na linha ${line_no}: ${cmd}"
 }
 
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 trap cleanup EXIT
 
 # ------------------------------------------------------------------------------
-# Acesso às VMs (Serial Console melhorado + alternativas Guest Agent / SSH)
+# Execução de comandos no hóspede (Serial Console / QEMU Guest Agent / SSH)
 # ------------------------------------------------------------------------------
 run_in_guest_console() {
     local vm_name="$1"
@@ -310,7 +301,7 @@ cmd_timeout = int(sys.argv[4])
 password = os.environ.get("GUEST_PASS", "")
 
 if not password:
-    print("[ERRO] Senha temporária do guest não configurada no ambiente.", file=sys.stderr)
+    print("[ERRO] Senha do guest não configurada no ambiente.", file=sys.stderr)
     sys.exit(2)
 
 child = pexpect.spawn("virsh", ["console", "--force", vm], timeout=cmd_timeout)
@@ -359,13 +350,13 @@ try:
                         print(f"[ERRO] Falha de autenticação no console serial da VM {vm}.", file=sys.stderr)
                         sys.exit(1)
                 else:
-                    print(f"[ERRO] Tempo esgotado aguardando prompt após envio de credenciais na VM {vm}.", file=sys.stderr)
+                    print(f"[ERRO] Timeout aguardando prompt após login na VM {vm}.", file=sys.stderr)
                     sys.exit(1)
             elif pw_idx == 1:
                 logged_in = True
                 break
             else:
-                print(f"[ERRO] Console da VM {vm} não respondeu após envio do usuário.", file=sys.stderr)
+                print(f"[ERRO] Console da VM {vm} sem resposta após envio do usuário.", file=sys.stderr)
                 sys.exit(1)
         elif idx == 2:
             logged_in = True
@@ -379,7 +370,7 @@ try:
                 print(f"[ERRO] Autenticação rejeitada na VM {vm}.", file=sys.stderr)
                 sys.exit(1)
         elif idx == 5:
-            print(f"[ERRO] Conexão serial encerrada inesperadamente (EOF) na VM {vm}.", file=sys.stderr)
+            print(f"[ERRO] Conexão serial encerrada (EOF) na VM {vm}.", file=sys.stderr)
             sys.exit(1)
         else:
             if enter_sent < max_enter_sends:
@@ -387,7 +378,7 @@ try:
                 enter_sent += 1
 
     if not logged_in:
-        print(f"[ERRO] Timeout ({login_timeout}s) aguardando login autenticado na VM {vm}.", file=sys.stderr)
+        print(f"[ERRO] Timeout ({login_timeout}s) aguardando login na VM {vm}.", file=sys.stderr)
         sys.exit(1)
 
     time.sleep(0.3)
@@ -401,12 +392,12 @@ try:
 
     begin_idx = child.expect(["__BEGIN_MARK__", pexpect.TIMEOUT, pexpect.EOF], timeout=30)
     if begin_idx != 0:
-        print(f"[ERRO] Marcador inicial não recebido ao executar comando na VM {vm}.", file=sys.stderr)
+        print(f"[ERRO] Marcador inicial não recebido na VM {vm}.", file=sys.stderr)
         sys.exit(1)
 
     done_idx = child.expect(["__DONE_MARK__", pexpect.TIMEOUT, pexpect.EOF], timeout=cmd_timeout)
     if done_idx != 0:
-        print(f"[ERRO] Marcador final não recebido (timeout {cmd_timeout}s) na VM {vm}.", file=sys.stderr)
+        print(f"[ERRO] Timeout ({cmd_timeout}s) executando comando na VM {vm}.", file=sys.stderr)
         sys.exit(1)
 
     raw = child.before.decode("utf-8", errors="replace")
@@ -475,7 +466,7 @@ while time.time() < deadline:
         text=True,
     )
     if st.returncode != 0:
-        print(f"[ERRO] Falha consultando status do guest-exec na VM {vm}.", file=sys.stderr)
+        print(f"[ERRO] Falha ao consultar guest-exec na VM {vm}.", file=sys.stderr)
         sys.exit(1)
     data = json.loads(st.stdout)["return"]
     if data.get("exited"):
@@ -532,7 +523,7 @@ run_in_guest() {
 }
 
 # ------------------------------------------------------------------------------
-# Verificações iniciais: pacotes, serviços, recursos mínimos e conflitos
+# Pré-requisitos: pacotes, serviços, recursos e conflitos
 # ------------------------------------------------------------------------------
 check_packages_and_commands() {
     local required_packages=(
@@ -561,17 +552,17 @@ check_packages_and_commands() {
     done
 
     if [[ ${#missing_or_broken[@]} -gt 0 ]]; then
-        log_warn "Pacotes ausentes ou incompletos identificados: ${missing_or_broken[*]}"
-        if confirm_continue "Deseja instalar/reparar esses pacotes via apt?"; then
+        log_warn "Pacotes ausentes ou incompletos: ${missing_or_broken[*]}"
+        if confirm_continue "Instalar/reparar pacotes via apt?"; then
             apt-get update
             apt-get install -y -- "${missing_or_broken[@]}"
-            log_ok "Instalação de pacotes concluída."
+            log_ok "Pacotes instalados."
         else
-            log_err "Instalação recusada pelo usuário. Não é possível prosseguir sem os pacotes necessários."
+            log_err "Execução abortada: pacotes obrigatórios ausentes."
             exit 1
         fi
     else
-        log_ok "Todos os pacotes dpkg requeridos estão instalados e íntegros."
+        log_ok "Pacotes dpkg requeridos verificados."
     fi
 
     local critical_cmds=(
@@ -588,106 +579,98 @@ check_packages_and_commands() {
     local cmd
     for cmd in "${critical_cmds[@]}"; do
         if command -v "$cmd" >/dev/null 2>&1; then
-            log_ok "Comando crítico disponível: $cmd ($(command -v "$cmd"))"
+            log_ok "Comando disponível: $cmd ($(command -v "$cmd"))"
         else
-            log_err "Comando crítico não encontrado no PATH: $cmd"
+            log_err "Comando não encontrado no PATH: $cmd"
             exit 1
         fi
     done
 }
 
 check_min_resources_and_services() {
-    printf '\n--- Verificação de Recursos Mínimos e Serviços ---\n'
+    printf '\n--- Recursos e Serviços do Host ---\n'
 
-    # 1. Privilégios administrativos
     if [[ "${EUID}" -eq 0 ]]; then
-        log_ok "Privilégios administrativos confirmados (root / sudo)."
+        log_ok "Privilégios administrativos ativos (root)."
     else
-        log_err "Este script requer privilégios administrativos."
+        log_err "Privilégios administrativos são obrigatórios."
         exit 1
     fi
 
-    # 2. Virtualização por hardware habilitada
     if grep -Eq '(vmx|svm)' /proc/cpuinfo; then
-        log_ok "Extensão de virtualização de CPU (VT-x/AMD-V) detectada em /proc/cpuinfo."
+        log_ok "Extensão de virtualização (VT-x/AMD-V) detectada."
     else
-        log_err "Virtualização por hardware (VT-x/AMD-V) não detectada na CPU."
+        log_err "Virtualização por hardware (VT-x/AMD-V) não detectada."
         exit 1
     fi
 
-    # 3. /dev/kvm disponível
     if [[ -e /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then
-        log_ok "Dispositivo /dev/kvm disponível e acessível."
+        log_ok "Dispositivo /dev/kvm acessível."
     else
-        log_err "Dispositivo /dev/kvm indisponível ou sem acesso."
+        log_err "Dispositivo /dev/kvm indisponível."
         exit 1
     fi
 
-    # 4. Serviço libvirtd ativo
     if ! systemctl is-active --quiet libvirtd; then
-        log_warn "Serviço libvirtd não está ativo. Tentando iniciar..."
+        log_warn "Serviço libvirtd inativo; iniciando..."
         systemctl start libvirtd || true
     fi
     if systemctl is-active --quiet libvirtd; then
         log_ok "Serviço libvirtd ativo."
     else
-        log_err "Serviço libvirtd inativo. Inicie o serviço antes de executar o laboratório."
+        log_err "Serviço libvirtd inativo."
         exit 1
     fi
 
-    # 5. Serviço Docker ativo
     if ! systemctl is-active --quiet docker; then
-        log_warn "Serviço docker não está ativo. Tentando iniciar..."
+        log_warn "Serviço docker inativo; iniciando..."
         systemctl start docker || true
     fi
     if systemctl is-active --quiet docker; then
         log_ok "Serviço docker ativo."
     else
-        log_err "Serviço docker inativo. Inicie o serviço antes de executar o laboratório."
+        log_err "Serviço docker inativo."
         exit 1
     fi
 
-    # 6. Rede default do libvirt
     local net_info
     net_info="$(virsh net-info default 2>/dev/null || true)"
     if grep -Eq 'Active:[[:space:]]+yes' <<< "$net_info"; then
         log_ok "Rede virtual 'default' do libvirt ativa."
     else
-        log_warn "Rede virtual 'default' do libvirt inativa. Tentando ativar..."
+        log_warn "Rede 'default' inativa; ativando..."
         if virsh net-start default >/dev/null 2>&1; then
             log_ok "Rede virtual 'default' ativada."
         else
-            log_err "Não foi possível ativar a rede 'default' do libvirt."
+            log_err "Falha ao ativar a rede 'default' do libvirt."
             exit 1
         fi
     fi
 
-    # 7. Memória RAM disponível (~4 GiB recomendados)
     local avail_ram_mib
     avail_ram_mib="$(awk '/MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"
     if [[ "$avail_ram_mib" -ge "$MIN_RAM_MIB" ]]; then
         log_ok "RAM disponível: ${avail_ram_mib} MiB (mínimo recomendado: ${MIN_RAM_MIB} MiB)."
     else
-        log_warn "RAM disponível (${avail_ram_mib} MiB) abaixo do mínimo recomendado (${MIN_RAM_MIB} MiB)."
-        if ! confirm_continue "A memória livre está abaixo de 4 GiB. Deseja continuar mesmo assim?"; then
-            log_err "Execução interrompida pelo usuário devido à RAM disponível abaixo do recomendado."
+        log_warn "RAM disponível (${avail_ram_mib} MiB) abaixo do recomendado (${MIN_RAM_MIB} MiB)."
+        if ! confirm_continue "Continuar com menos de 4 GiB livres?"; then
+            log_err "Execução interrompida por RAM insuficiente."
             exit 1
         fi
     fi
 
-    # 8. Espaço livre em disco (~20 GiB recomendados)
     local free_tmp_mib
     free_tmp_mib="$(df -Pm /tmp | awk 'NR==2 {print $4}')"
     if [[ "$free_tmp_mib" -ge "$MIN_DISK_MIB" ]]; then
         log_ok "Espaço livre em /tmp: ${free_tmp_mib} MiB (mínimo recomendado: ${MIN_DISK_MIB} MiB)."
     elif [[ "$free_tmp_mib" -ge "$CRITICAL_DISK_MIB" ]]; then
-        log_warn "Espaço livre em /tmp (${free_tmp_mib} MiB) abaixo do mínimo recomendado (${MIN_DISK_MIB} MiB)."
-        if ! confirm_continue "O espaço livre em disco está abaixo de 20 GiB. Deseja continuar mesmo assim?"; then
-            log_err "Execução interrompida pelo usuário devido ao espaço em disco."
+        log_warn "Espaço livre em /tmp (${free_tmp_mib} MiB) abaixo do recomendado (${MIN_DISK_MIB} MiB)."
+        if ! confirm_continue "Continuar com menos de 20 GiB livres em /tmp?"; then
+            log_err "Execução interrompida por espaço em disco insuficiente."
             exit 1
         fi
     else
-        log_err "Espaço livre insuficiente em /tmp (${free_tmp_mib} MiB < ${CRITICAL_DISK_MIB} MiB críticos)."
+        log_err "Espaço livre crítico em /tmp (${free_tmp_mib} MiB < ${CRITICAL_DISK_MIB} MiB)."
         exit 1
     fi
 }
@@ -701,8 +684,8 @@ check_existing_resources() {
     fi
 
     if [[ ${#conflicts[@]} -gt 0 ]]; then
-        log_warn "Recursos de laboratório já existentes detectados: ${conflicts[*]}"
-        if ! confirm_continue "Deseja substituir (destruir e recriar) esses recursos existentes?"; then
+        log_warn "Recursos pré-existentes detectados: ${conflicts[*]}"
+        if ! confirm_continue "Substituir (destruir e recriar) esses recursos?"; then
             log_err "Execução cancelada para preservar recursos existentes."
             exit 1
         fi
@@ -731,7 +714,7 @@ check_existing_resources() {
 }
 
 # ------------------------------------------------------------------------------
-# Helpers de provisionamento e verificação das VMs
+# Provisionamento de discos, verificação de acelerador e benchmarks
 # ------------------------------------------------------------------------------
 detect_os_variant() {
     local variants
@@ -767,15 +750,14 @@ prepare_base_disks() {
         if [[ "$REAL_USER" != "root" && "$image_cache" == "${REAL_HOME}"* ]]; then
             chown -- "${REAL_USER}:${REAL_USER}" "$image_cache"
         fi
-        log_ok "Imagem base baixada em $image_cache"
+        log_ok "Imagem base salva em $image_cache"
     else
-        log_ok "Imagem base encontrada em cache local: $image_cache"
+        log_ok "Imagem base em cache local: $image_cache"
     fi
 
     printf 'Imagem base da VM: %s (Ubuntu 24.04 Minimal Cloud)\n' "$(basename "$image_cache")"
     qemu-img info "$image_cache" | grep -E 'file format|virtual size' || true
 
-    # Senha efêmera gerada apenas em arquivo restrito (0600), nunca registrada no log
     GUEST_PASS_FILE="$(mktemp /tmp/lab_guest_pass.XXXXXX)"
     GUEST_PASS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
     printf '%s\n' "$GUEST_PASS" > "$GUEST_PASS_FILE"
@@ -789,8 +771,6 @@ prepare_base_disks() {
 
     cp -- "$DISK_VM_DEMO" "$DISK_VM_TCG"
 
-    # Dois discos dedicados idênticos em formato raw (1536 MiB) para comparação limpa VirtIO vs SATA
-    # (formato raw + cache=none,io=native evita cache de páginas do host e atalhos de clusters zerados do qcow2)
     truncate -s 1536M "$DISK_VIRTIO_DED"
     fallocate -l 1536M "$DISK_VIRTIO_DED"
     truncate -s 1536M "$DISK_SATA_DED"
@@ -801,29 +781,29 @@ prepare_base_disks() {
     set_libvirt_disk_perms "$DISK_VIRTIO_DED"
     set_libvirt_disk_perms "$DISK_SATA_DED"
 
-    log_ok "Discos virtuais preparados com sucesso."
+    log_ok "Discos virtuais preparados."
 }
 
 verify_vm_mode() {
     local vm_name="$1"
-    local expected_domain_type="$2" # kvm ou qemu
-    local expected_accel="$3"       # kvm ou tcg
+    local expected_domain_type="$2"
+    local expected_accel="$3"
 
     local xml_out ps_out qemu_line
     xml_out="$(virsh dumpxml "$vm_name")"
     ps_out="$(ps -eo user,pid,pcpu,pmem,args)"
     qemu_line="$(grep -E "[q]emu-system.*guest=${vm_name}(,| )" <<< "$ps_out" || true)"
 
-    printf -- '--- XML %s (esperado: domain type=%s) ---\n' "$vm_name" "$expected_domain_type"
+    printf -- '--- Definição XML (%s) ---\n' "$vm_name"
     grep -E "domain type|<type|<emulator" <<< "$xml_out" || true
-    printf -- '--- Processo QEMU de %s (parâmetros accel) ---\n' "$vm_name"
+    printf -- '--- Processo QEMU (%s) ---\n' "$vm_name"
     printf '%s\n' "${qemu_line:-<processo não encontrado>}"
 
     local ok=1
     if grep -q "<domain type='${expected_domain_type}'" <<< "$xml_out"; then
-        log_ok "${vm_name}: XML confirma <domain type='${expected_domain_type}'>."
+        log_ok "${vm_name}: domínio '${expected_domain_type}' confirmado no XML."
     else
-        log_err "${vm_name}: XML NÃO confirma <domain type='${expected_domain_type}'>."
+        log_err "${vm_name}: XML não confirma <domain type='${expected_domain_type}'>."
         ok=0
     fi
 
@@ -832,10 +812,10 @@ verify_vm_mode() {
             log_err "${vm_name}: processo QEMU apresenta '-accel kvm' indevidamente."
             ok=0
         else
-            log_ok "${vm_name}: processo QEMU confirma acelerador '${expected_accel}'."
+            log_ok "${vm_name}: acelerador '${expected_accel}' confirmado no processo QEMU."
         fi
     else
-        log_err "${vm_name}: evidência inconsistente no processo QEMU para acelerador '${expected_accel}'."
+        log_err "${vm_name}: acelerador '${expected_accel}' não confirmado no processo QEMU."
         ok=0
     fi
 
@@ -858,7 +838,7 @@ run_sysbench_multi() {
             out="$(sysbench cpu --cpu-max-prime=20000 run)"
         else
             if ! out="$(run_in_guest "$vm_name" "sysbench cpu --cpu-max-prime=20000 run" "$login_timeout" "$GUEST_CMD_TIMEOUT")"; then
-                log_err "Falha na execução ${i}/${BENCH_RUNS} do sysbench em ${label}."
+                log_err "Falha na execução ${i}/${BENCH_RUNS} do sysbench (${label})."
                 return 1
             fi
         fi
@@ -866,7 +846,7 @@ run_sysbench_multi() {
         ev="$(awk '/events per second:/ {print $4}' <<< "$out")"
         tt="$(awk '/total time:/ {gsub("s","",$3); print $3}' <<< "$out")"
         if [[ -z "$ev" || -z "$tt" ]]; then
-            log_err "Não foi possível extrair métricas do sysbench (${label}, execução ${i}/${BENCH_RUNS})."
+            log_err "Falha ao extrair métricas do sysbench (${label}, execução ${i}/${BENCH_RUNS})."
             return 1
         fi
 
@@ -924,19 +904,19 @@ run_host_ssd_ref() {
 }
 
 # ------------------------------------------------------------------------------
-# Execução das 5 Tarefas do Laboratório
+# Tarefas do Laboratório
 # ------------------------------------------------------------------------------
 run_task_1() {
     printf '\n[Tarefa 1] Inspeção de Suporte de Hardware (VT-x / AMD-V)\n'
     local ok=1
 
-    printf '\n>>> Passo 1.1: Verificação da capacidade KVM do Host (kvm-ok):\n'
+    printf '\n>>> Passo 1.1: Capacidade KVM do Host (kvm-ok):\n'
     if ! kvm-ok; then
         log_err "kvm-ok indicou ausência de aceleração KVM."
         ok=0
     fi
 
-    printf '\n>>> Passo 1.2: Contagem de flags de CPU (VMX/SVM) e detalhamento por linha:\n'
+    printf '\n>>> Passo 1.2: Flags de virtualização em /proc/cpuinfo e lscpu:\n'
     local total_vmx_svm flags_vmx_svm vmx_flags_lines virt_line
     total_vmx_svm="$(awk '/(vmx|svm)/ {c++} END {print c+0}' /proc/cpuinfo)"
     flags_vmx_svm="$(awk '/^flags.*(vmx|svm)/ {c++} END {print c+0}' /proc/cpuinfo)"
@@ -950,10 +930,10 @@ run_task_1() {
 
     if [[ "$ok" -eq 1 && "$flags_vmx_svm" -gt 0 ]]; then
         TAREFA_1_STATUS="OK"
-        log_ok "Tarefa 1 validada."
+        log_ok "Tarefa 1 concluída."
     else
         TAREFA_1_STATUS="FALHA"
-        log_err "Tarefa 1 falhou na verificação de suporte de hardware."
+        log_err "Tarefa 1 falhou."
     fi
 }
 
@@ -962,11 +942,10 @@ run_task_2() {
     local os_variant
     os_variant="$(detect_os_variant)"
 
-    printf '\n>>> Passo 2.1: Criação de imagem de disco de teste de 2 GB (%s):\n' "$DISK_TEST"
+    printf '\n>>> Passo 2.1: Criação de imagem de disco qcow2 de 2 GB (%s):\n' "$DISK_TEST"
     qemu-img create -f qcow2 "$DISK_TEST" 2G
 
-    # Ordem controlada: 1) HOST sem nenhuma VM ativa
-    printf '\n>>> Passo 2.2: Benchmarks de CPU em ordem controlada (sem VMs concorrentes):\n'
+    printf '\n>>> Passo 2.2: Benchmarks de CPU (execução isolada por ambiente):\n'
     local host_ok=0 kvm_ok=0 tcg_ok=0 kvm_mode_ok=0 tcg_mode_ok=0
 
     if run_sysbench_multi "HOST" ""; then
@@ -975,8 +954,7 @@ run_task_2() {
 
     prepare_base_disks
 
-    # 2) Criar e iniciar apenas vm_demo (KVM) com modelo de CPU igualado (qemu64)
-    printf '\n[*] Criando e iniciando vm_demo (KVM) com vm_tcg inativa...\n'
+    printf '\n[*] Provisionando e iniciando vm_demo (KVM)...\n'
     virt-install --connect qemu:///system \
         --name vm_demo \
         --memory 2048 \
@@ -993,14 +971,14 @@ run_task_2() {
     CREATED_VM_DEMO=1
 
     if wait_vm_running "vm_demo" 30; then
-        log_ok "VM 'vm_demo' está ativa (running)."
+        log_ok "VM 'vm_demo' ativa (running)."
     else
         log_err "VM 'vm_demo' não entrou em estado running."
         TAREFA_2_STATUS="FALHA"
         return 1
     fi
 
-    printf '\n>>> Passo 2.3a: Confirmação técnica de vm_demo (KVM):\n'
+    printf '\n>>> Passo 2.3a: Inspeção de vm_demo (KVM):\n'
     virsh dominfo vm_demo
     if verify_vm_mode "vm_demo" "kvm" "kvm"; then
         kvm_mode_ok=1
@@ -1010,14 +988,12 @@ run_task_2() {
         kvm_ok=1
     fi
 
-    # 3) Destruir vm_demo antes de iniciar vm_tcg
-    printf '\n[*] Encerrando vm_demo antes de iniciar vm_tcg (evitando interferência)...\n'
+    printf '\n[*] Encerrando vm_demo...\n'
     virsh destroy vm_demo >/dev/null
     wait_vm_inactive "vm_demo" 30
     log_ok "VM 'vm_demo' encerrada."
 
-    # 4) Criar e iniciar apenas vm_tcg (QEMU/TCG) com o mesmo modelo de CPU (qemu64)
-    printf '\n[*] Criando e iniciando vm_tcg (QEMU/TCG)...\n'
+    printf '\n[*] Provisionando e iniciando vm_tcg (QEMU/TCG)...\n'
     virt-install --connect qemu:///system \
         --name vm_tcg \
         --memory 2048 \
@@ -1033,12 +1009,12 @@ run_task_2() {
     CREATED_VM_TCG=1
 
     if wait_vm_running "vm_tcg" 30; then
-        log_ok "VM 'vm_tcg' está ativa (running)."
+        log_ok "VM 'vm_tcg' ativa (running)."
     else
         log_err "VM 'vm_tcg' não entrou em estado running."
     fi
 
-    printf '\n>>> Passo 2.3b: Confirmação técnica de vm_tcg (QEMU/TCG):\n'
+    printf '\n>>> Passo 2.3b: Inspeção de vm_tcg (QEMU/TCG):\n'
     virsh dominfo vm_tcg
     if verify_vm_mode "vm_tcg" "qemu" "tcg"; then
         tcg_mode_ok=1
@@ -1046,11 +1022,10 @@ run_task_2() {
             tcg_ok=1
         fi
     else
-        log_err "Modo TCG de vm_tcg não foi confirmado; benchmark TCG não será aceito como evidência."
+        log_err "Modo TCG não confirmado em vm_tcg; benchmark TCG ignorado."
     fi
 
-    # 5) Destruir vm_tcg e reiniciar vm_demo para Tarefas 3, 4 e 5
-    printf '\n[*] Encerrando vm_tcg e reiniciando vm_demo para as tarefas seguintes...\n'
+    printf '\n[*] Removendo vm_tcg e reiniciando vm_demo para as Tarefas 3, 4 e 5...\n'
     if [[ "$(vm_state "vm_tcg")" == "running" ]]; then
         virsh destroy vm_tcg >/dev/null
         wait_vm_inactive "vm_tcg" 30
@@ -1058,13 +1033,13 @@ run_task_2() {
     virsh undefine vm_tcg >/dev/null
     CREATED_VM_TCG=0
     rm -f -- "$DISK_VM_TCG"
-    log_ok "VM 'vm_tcg' encerrada e removida."
+    log_ok "VM 'vm_tcg' removida."
 
     local boot_t0 boot_t1
     boot_t0="$(date +%s.%N)"
     virsh start vm_demo >/dev/null
     if wait_vm_running "vm_demo" 30; then
-        log_ok "VM 'vm_demo' reiniciada para as Tarefas 3, 4 e 5."
+        log_ok "VM 'vm_demo' reiniciada."
         if run_in_guest "vm_demo" "true" "$GUEST_LOGIN_TIMEOUT" "$GUEST_CMD_TIMEOUT" >/dev/null 2>&1; then
             boot_t1="$(date +%s.%N)"
             VM_BOOT_WALL_SEC="$(awk -v t0="$boot_t0" -v t1="$boot_t1" 'BEGIN {printf "%.3f", t1 - t0}')"
@@ -1081,7 +1056,7 @@ run_task_2() {
 
     if [[ "$host_ok" -eq 1 && "$kvm_ok" -eq 1 && "$tcg_ok" -eq 1 && "$kvm_mode_ok" -eq 1 && "$tcg_mode_ok" -eq 1 ]]; then
         TAREFA_2_STATUS="OK"
-        log_ok "Tarefa 2 validada."
+        log_ok "Tarefa 2 concluída."
     elif [[ "$host_ok" -eq 1 || "$kvm_ok" -eq 1 || "$tcg_ok" -eq 1 ]]; then
         TAREFA_2_STATUS="PARCIAL"
         log_warn "Tarefa 2 concluída parcialmente."
@@ -1095,20 +1070,19 @@ run_task_3() {
     printf '\n[Tarefa 3] Gerenciamento Dinâmico de Memória (Memory Ballooning)\n'
 
     if [[ "$(vm_state "vm_demo")" != "running" ]]; then
-        log_err "vm_demo não está ativa para executar a Tarefa 3."
+        log_err "vm_demo inativa; Tarefa 3 abortada."
         TAREFA_3_STATUS="FALHA"
         return 0
     fi
 
-    # Ativa atualização periódica de estatísticas de memória no balloon (quando suportado)
     virsh dommemstat vm_demo --period 2 --live >/dev/null 2>&1 || true
 
-    printf '\n>>> Passo 3.1: Verificar dispositivo XML e suporte ao driver virtio_balloon (Host e Guest):\n'
+    printf '\n>>> Passo 3.1: Dispositivo XML e driver virtio_balloon (Host e Guest):\n'
     local xml_demo
     xml_demo="$(virsh dumpxml vm_demo)"
-    grep -A5 -B2 'memballoon' <<< "$xml_demo" || log_warn "Elemento memballoon não encontrado no XML."
+    grep -A5 -B2 'memballoon' <<< "$xml_demo" || log_warn "Elemento memballoon ausente no XML."
 
-    printf -- '--- Módulo virtio_balloon dentro da VM ---\n'
+    printf -- '--- Driver virtio_balloon no Guest ---\n'
     local guest_balloon_info=""
     if guest_balloon_info="$(run_in_guest "vm_demo" "
         if lsmod | grep -w virtio_balloon; then
@@ -1116,7 +1090,7 @@ run_task_3() {
         elif grep -w virtio_balloon /proc/modules 2>/dev/null; then
             echo 'Estado no guest: presente em /proc/modules'
         elif [ -d /sys/bus/virtio/drivers/virtio_balloon ]; then
-            echo 'Estado no guest: driver embutido (builtin) ativo em /sys/bus/virtio/drivers/virtio_balloon'
+            echo 'Estado no guest: driver builtin ativo em /sys/bus/virtio/drivers/virtio_balloon'
             ls -la /sys/bus/virtio/drivers/virtio_balloon
         else
             echo 'DRIVER_NAO_ENCONTRADO'
@@ -1125,7 +1099,7 @@ run_task_3() {
     ")"; then
         printf '%s\n' "$guest_balloon_info"
     else
-        log_err "Não foi possível consultar o driver virtio_balloon dentro da VM."
+        log_err "Falha ao consultar virtio_balloon na VM."
         TAREFA_3_STATUS="FALHA"
         return 0
     fi
@@ -1136,7 +1110,7 @@ run_task_3() {
     domstat_before="$(virsh dommemstat vm_demo)"
     free_host_before="$(free -m)"
     if ! free_guest_before="$(run_in_guest "vm_demo" "free -m")"; then
-        log_err "Falha ao coletar 'free -m' na VM antes do ballooning."
+        log_err "Falha ao coletar 'free -m' na VM."
         TAREFA_3_STATUS="FALHA"
         return 0
     fi
@@ -1147,13 +1121,13 @@ run_task_3() {
     printf -- '[Host - free -m]\n%s\n' "$free_host_before"
     printf -- '[Guest - free -m]\n%s\n' "$free_guest_before"
 
-    printf '\n>>> Passo 3.3: Reduzir dinamicamente a RAM da VM para 1024 MB (--live):\n'
+    printf '\n>>> Passo 3.3: Reduzindo RAM da VM para 1024 MB (--live):\n'
     if ! virsh setmem vm_demo 1024M --live; then
-        log_err "Falha ao executar virsh setmem vm_demo 1024M --live."
+        log_err "Falha em virsh setmem vm_demo 1024M --live."
         TAREFA_3_STATUS="FALHA"
         return 0
     fi
-    printf 'Aguardando %ds para estabilização e atualização das estatísticas...\n' "$BALLOON_WAIT_SEC"
+    printf 'Aguardando %ds para estabilização...\n' "$BALLOON_WAIT_SEC"
     sleep "$BALLOON_WAIT_SEC"
 
     printf '\n>>> Passo 3.4: Estado DEPOIS da redução para 1024 MB (Host + VM):\n'
@@ -1178,27 +1152,23 @@ run_task_3() {
     guest_total_before="$(awk '/^Mem:/ {print $2}' <<< "$free_guest_before")"
     guest_total_after="$(awk '/^Mem:/ {print $2}' <<< "$free_guest_after")"
 
-    printf '\n--- Notas de Interpretação (Ballooning) ---\n'
-    printf 'Memória total reportada dentro da VM: %s MiB (antes) -> %s MiB (depois).\n' \
-        "$guest_total_before" "$guest_total_after"
-    printf 'Timestamp last_update em dommemstat: %s (antes) -> %s (depois).\n' \
+    printf '\nResumo Ballooning: RAM no guest %s MiB -> %s MiB | dommemstat last_update %s -> %s\n' \
+        "$guest_total_before" "$guest_total_after" \
         "${ts_before:-indisponível}" "${ts_after:-indisponível}"
     if [[ -n "$ts_before" && -n "$ts_after" && "$ts_before" == "$ts_after" ]]; then
-        log_warn "last_update do dommemstat não mudou entre as medições; campos unused/available/usable podem estar em cache."
+        log_warn "last_update do dommemstat não avançou entre as coletas."
     fi
-    printf 'Observação: "Used memory" em virsh dominfo indica a alocação atual atribuída à VM, e não comprova por si só recuperação exata de páginas físicas no host; avalie em conjunto com rss, free -m do guest e memória disponível do host.\n'
 
-    # Restaura 2048 MB para as tarefas seguintes
     virsh setmem vm_demo 2048M --live
     sleep 3
 
     if [[ -n "$guest_total_before" && -n "$guest_total_after" && "$guest_total_after" -lt "$guest_total_before" ]] && \
        ! grep -q 'DRIVER_NAO_ENCONTRADO' <<< "$guest_balloon_info"; then
         TAREFA_3_STATUS="OK"
-        log_ok "Tarefa 3 validada (redução observada dentro da VM e no hipervisor)."
+        log_ok "Tarefa 3 concluída."
     else
         TAREFA_3_STATUS="PARCIAL"
-        log_warn "Tarefa 3 concluída parcialmente (verifique módulo balloon e variação de memória)."
+        log_warn "Tarefa 3 concluída parcialmente."
     fi
 }
 
@@ -1213,17 +1183,17 @@ run_dd_benchmark_on_mount() {
         dd_extra="count=${count_arg}"
     fi
 
-    printf '\n--- Leitura direta (bs=%s, iflag=direct) em disco dedicado %s (%s) ---\n' "$bs_val" "$label" "$file_path"
+    printf '\n--- Leitura direta (bs=%s, iflag=direct): %s (%s) ---\n' "$bs_val" "$label" "$file_path"
     local warm_out
     if ! warm_out="$(run_in_guest "vm_demo" "
         sync
         if [ -w /proc/sys/vm/drop_caches ]; then echo 3 > /proc/sys/vm/drop_caches; fi
         dd if='${file_path}' of=/dev/null bs=${bs_val} ${dd_extra} iflag=direct 2>&1 | tail -n 1
     ")"; then
-        log_err "Falha na execução de aquecimento (${label}, bs=${bs_val})."
+        log_err "Falha no aquecimento (${label}, bs=${bs_val})."
         return 1
     fi
-    printf '%s [bs=%s] Aquecimento (descartada da média): %s\n' "$label" "$bs_val" "$warm_out"
+    printf '%s [bs=%s] Aquecimento: %s\n' "$label" "$bs_val" "$warm_out"
 
     local i line sec bytes sum_sec="0" sum_bytes="0" ok_runs=0
     for ((i = 1; i <= runs; i++)); do
@@ -1250,7 +1220,7 @@ run_dd_benchmark_on_mount() {
         local avg_sec avg_mbs
         avg_sec="$(awk -v s="$sum_sec" -v n="$ok_runs" 'BEGIN {printf "%.4f", s / n}')"
         avg_mbs="$(awk -v b="$sum_bytes" -v s="$sum_sec" 'BEGIN {if (s>0) printf "%.2f", (b / 1048576.0) / s; else print "0.00"}')"
-        printf 'MÉDIA (%s [bs=%s], %d medições válidas) -> tempo médio: %ss | taxa média: %s MiB/s\n' \
+        printf 'MÉDIA (%s [bs=%s], %d medições) -> tempo médio: %ss | taxa média: %s MiB/s\n' \
             "$label" "$bs_val" "$ok_runs" "$avg_sec" "$avg_mbs"
         return 0
     fi
@@ -1258,25 +1228,25 @@ run_dd_benchmark_on_mount() {
 }
 
 run_task_4() {
-    printf '\n[Tarefa 4] Paravirtualização de E/S: Disco VirtIO Dedicado vs. Disco SATA Emulado Dedicado\n'
+    printf '\n[Tarefa 4] Paravirtualização de E/S: VirtIO vs. SATA Emulado (raw, cache=none, io=native)\n'
 
     if [[ "$(vm_state "vm_demo")" != "running" ]]; then
-        log_err "vm_demo não está ativa para executar a Tarefa 4."
+        log_err "vm_demo inativa; Tarefa 4 abortada."
         TAREFA_4_STATUS="FALHA"
         return 0
     fi
 
-    printf '\n>>> Passo 4.0: Referência física do SSD no Host (iflag=direct, dados aleatórios, %d medições) e confirmação cache=none:\n' "$BENCH_RUNS"
+    printf '\n>>> Passo 4.0: Armazenamento do Host e referência pré-VM (%d medições):\n' "$BENCH_RUNS"
     lsblk -o NAME,MODEL,TRAN,ROTA,SIZE,TYPE | head -n 10 || true
     df -Th /tmp || true
     virsh dumpxml vm_demo | grep -E "driver name='qemu'|target dev='vd|target dev='sd" || true
     run_host_ssd_ref "ANTES da VM"
 
-    printf '\n>>> Passo 4.1: Inspecionar controladores PCI e dispositivos de bloco na VM:\n'
+    printf '\n>>> Passo 4.1: Controladores PCI e dispositivos de bloco na VM:\n'
     run_in_guest "vm_demo" "lspci -k | grep -A 2 -iE 'virtio|sata|ahci'" || log_warn "Falha parcial em lspci."
     run_in_guest "vm_demo" "lsblk -o NAME,MAJ:MIN,SIZE,TYPE,TRAN,MOUNTPOINTS" || true
 
-    printf '\n>>> Passo 4.2: Preparar discos dedicados (/dev/vdb VirtIO e /dev/sda SATA, raw + cache=none,io=native) com ext4 e arquivo de 512 MiB de dados aleatórios (/dev/urandom):\n'
+    printf '\n>>> Passo 4.2: Preparação dos discos dedicados (/dev/vdb VirtIO e /dev/sda SATA) com 512 MiB de /dev/urandom:\n'
     if ! run_in_guest "vm_demo" "
         set -e
         for dev in /dev/vdb /dev/sda; do
@@ -1300,12 +1270,12 @@ run_task_4() {
         dd if=/dev/urandom of=/mnt/test_sata/bench.bin bs=1M count=512 conv=fdatasync 2>&1 | tail -n 1
         sync
     "; then
-        log_err "Falha ao preparar os discos dedicados VirtIO e SATA na VM."
+        log_err "Falha ao preparar discos dedicados na VM."
         TAREFA_4_STATUS="FALHA"
         return 0
     fi
 
-    printf '\n>>> Passo 4.3: Comparação controlada SEM cache do host (cache=none,io=native) e SEM cache do guest (iflag=direct):\n'
+    printf '\n>>> Passo 4.3: Leitura direta sequencial (bs=1M, iflag=direct):\n'
     local virtio_ok=0 sata_ok=0
     if run_dd_benchmark_on_mount "VirtIO (/dev/vdb)" "/mnt/test_virtio/bench.bin" "1M" ""; then
         virtio_ok=1
@@ -1314,22 +1284,19 @@ run_task_4() {
         sata_ok=1
     fi
 
-    printf '\n>>> Passo 4.4: Leitura direta de blocos pequenos (4 KiB × 4096 = 16 MiB) — sobrecarga de VM exits (VirtIO vs. SATA Emulado):\n'
+    printf '\n>>> Passo 4.4: Leitura direta de blocos pequenos (bs=4K, 4096 blocos = 16 MiB):\n'
     run_dd_benchmark_on_mount "VirtIO (/dev/vdb)" "/mnt/test_virtio/bench.bin" "4K" "4096" || true
     run_dd_benchmark_on_mount "SATA Emulado (/dev/sda)" "/mnt/test_sata/bench.bin" "4K" "4096" || true
 
     run_in_guest "vm_demo" "umount /mnt/test_virtio /mnt/test_sata 2>/dev/null || true" >/dev/null 2>&1 || true
 
-    printf '\n>>> Passo 4.5: Repetição da referência física do SSD no Host (pós-testes da VM):\n'
+    printf '\n>>> Passo 4.5: Referência do SSD no Host pós-VM:\n'
     run_host_ssd_ref "DEPOIS da VM"
     rm -f -- "$HOST_SSD_REF"
 
-    printf '\n--- Nota Metodológica (Armazenamento) ---\n'
-    printf 'Os discos dedicados utilizam formato raw com cache=none e io=native no QEMU (O_DIRECT no host), além de iflag=direct no hóspede e dados pseudoaleatórios (/dev/urandom), eliminando o cache de páginas do host/guest e otimizações de blocos zerados.\n'
-
     if [[ "$virtio_ok" -eq 1 && "$sata_ok" -eq 1 ]]; then
         TAREFA_4_STATUS="OK"
-        log_ok "Tarefa 4 validada."
+        log_ok "Tarefa 4 concluída."
     elif [[ "$virtio_ok" -eq 1 || "$sata_ok" -eq 1 ]]; then
         TAREFA_4_STATUS="PARCIAL"
         log_warn "Tarefa 4 concluída parcialmente."
@@ -1343,21 +1310,21 @@ run_task_5() {
     printf '\n[Tarefa 5] Contêineres (Docker) vs. Máquinas Virtuais (KVM)\n'
     local docker_ok=0 vm_ok=0
 
-    printf '\n>>> Passo 5.1: Imagem, cache local, tempo de criação/retorno e inspeção do Contêiner Docker:\n'
+    printf '\n>>> Passo 5.1: Contêiner Docker (imagem, tempo de criação, memória e cgroups):\n'
     if docker image inspect ubuntu >/dev/null 2>&1; then
-        printf 'Imagem Docker "ubuntu": presente em cache local antes do teste.\n'
+        printf 'Imagem Docker "ubuntu": presente em cache local.\n'
     else
-        printf 'Imagem Docker "ubuntu": ausente em cache local (realizando pull prévio para isolar o tempo de criação do tempo de rede)...\n'
+        printf 'Imagem Docker "ubuntu": realizando pull prévio...\n'
         docker pull ubuntu
     fi
     docker image inspect ubuntu --format 'Imagem: {{index .RepoTags 0}} | ID: {{.Id}} | Tamanho: {{.Size}} bytes'
 
-    printf '\n--- Tempo de criação/retorno do contêiner (time docker run com --memory=%s) ---\n' "$DOCKER_MEM_LIMIT"
+    printf '\n--- Tempo de criação (time docker run --memory=%s) ---\n' "$DOCKER_MEM_LIMIT"
     local TIMEFORMAT=$'real\t%3Rs\nuser\t%3Us\nsys\t%3Ss'
     if { time docker run -d --name test_container --memory "$DOCKER_MEM_LIMIT" ubuntu sleep 360; } 2>&1; then
         CREATED_CONTAINER=1
     else
-        log_err "Falha ao criar o contêiner 'test_container'."
+        log_err "Falha ao iniciar o contêiner 'test_container'."
         TAREFA_5_STATUS="FALHA"
         return 0
     fi
@@ -1365,20 +1332,20 @@ run_task_5() {
     local c_status
     c_status="$(docker inspect -f '{{.State.Status}}' test_container 2>/dev/null || true)"
     if [[ "$c_status" != "running" ]]; then
-        log_err "Contêiner 'test_container' não está em execução (status: ${c_status:-desconhecido})."
+        log_err "Contêiner 'test_container' fora de execução (status: ${c_status:-desconhecido})."
         TAREFA_5_STATUS="FALHA"
         return 0
     fi
-    log_ok "Contêiner 'test_container' confirmado em execução (status: $c_status)."
+    log_ok "Contêiner 'test_container' em execução."
 
-    printf '\n--- Inspeção do contêiner (docker inspect) ---\n'
+    printf '\n--- docker inspect ---\n'
     docker inspect test_container --format 'ID: {{.Id}}
 Status: {{.State.Status}}
 Imagem: {{.Config.Image}}
 PID no Host: {{.State.Pid}}
-HostConfig.Memory (limite configurado): {{.HostConfig.Memory}} bytes'
+HostConfig.Memory: {{.HostConfig.Memory}} bytes'
 
-    printf '\n--- Uso de memória em repouso (docker stats --no-stream) ---\n'
+    printf '\n--- docker stats --no-stream ---\n'
     docker stats test_container --no-stream
 
     local c_pid mem_current mem_max host_cgroup host_cg_rel host_cg_dir
@@ -1387,66 +1354,60 @@ HostConfig.Memory (limite configurado): {{.HostConfig.Memory}} bytes'
     host_cg_rel="${host_cgroup#0::}"
     host_cg_dir="/sys/fs/cgroup${host_cg_rel}"
 
-    # Leitura direta no cgroup do host ANTES de qualquer docker exec (não perturba o contêiner)
+    # Coleta direta via cgroup do host antes de qualquer docker exec
     mem_current="$(cat "${host_cg_dir}/memory.current" 2>/dev/null || true)"
     mem_max="$(cat "${host_cg_dir}/memory.max" 2>/dev/null || true)"
 
-    printf '\n--- Cgroup específico do contêiner ---\n'
-    printf 'No host (/proc/%s/cgroup): %s\n' "$c_pid" "${host_cgroup:-indisponível}"
+    printf '\n--- Cgroup v2 do Contêiner ---\n'
+    printf 'Host (/proc/%s/cgroup): %s\n' "$c_pid" "${host_cgroup:-indisponível}"
     if [[ -n "$host_cg_rel" && -r "${host_cg_dir}/memory.max" ]]; then
         printf 'Diretório cgroup no host: %s\n' "$host_cg_dir"
     fi
-    printf 'Uso efetivo de memória (memory.current, leitura direta no host): %s bytes\n' "${mem_current:-indisponível}"
-    printf 'Configuração de teto (memory.max, leitura direta no host): %s\n' "${mem_max:-indisponível}"
-    printf 'Dentro do contêiner (/proc/1/cgroup): %s\n' "$(docker exec test_container cat /proc/1/cgroup 2>/dev/null || true)"
-    if [[ "$mem_max" == "max" ]]; then
-        printf 'Interpretação: memory.max = max indica que NÃO há limite explícito de memória configurado no contêiner.\n'
-    elif [[ "$mem_max" =~ ^[0-9]+$ ]]; then
-        printf 'Interpretação: limite explícito de memória imposto via cgroups v2 (%s bytes = %s MiB).\n' \
-            "$mem_max" "$((mem_max / 1048576))"
+    printf 'memory.current (host): %s bytes\n' "${mem_current:-indisponível}"
+    if [[ "$mem_max" =~ ^[0-9]+$ ]]; then
+        printf 'memory.max (host): %s bytes (%s MiB)\n' "$mem_max" "$((mem_max / 1048576))"
+    else
+        printf 'memory.max (host): %s\n' "${mem_max:-indisponível}"
     fi
+    printf 'Guest (/proc/1/cgroup): %s\n' "$(docker exec test_container cat /proc/1/cgroup 2>/dev/null || true)"
 
-    printf '\nEstrutura raiz /sys/fs/cgroup/ no Host (primeiras 15 linhas):\n'
+    printf '\n--- Raiz /sys/fs/cgroup/ no Host (15 primeiras entradas) ---\n'
     ls -l /sys/fs/cgroup/ | awk 'NR<=15'
 
     if [[ -n "$mem_current" ]]; then
         docker_ok=1
     fi
 
-    printf '\n>>> Passo 5.2: Memória alocada/efetiva e tempo de inicialização do SO da VM KVM:\n'
+    printf '\n>>> Passo 5.2: Máquina Virtual KVM (memória e inicialização):\n'
     if [[ "$(vm_state "vm_demo")" == "running" ]]; then
-        printf -- '[VM KVM - Memória alocada/reservada (virsh dominfo)]\n'
+        printf -- '[VM KVM - Alocação (virsh dominfo)]\n'
         virsh dominfo vm_demo | grep -E '(Max memory|Used memory)'
 
-        printf -- '\n[VM KVM - Tempo de parede até 1ª resposta após virsh start (inclui firmware/bootloader/SO)]\n'
+        printf -- '\n[VM KVM - Tempo de parede (virsh start -> 1ª resposta)]\n'
         printf '%ss\n' "${VM_BOOT_WALL_SEC:-indisponível}"
 
-        printf -- '\n[VM KVM - Estatísticas e RSS no Host logo após o boot (virsh dommemstat)]\n'
+        printf -- '\n[VM KVM - Host dommemstat (logo após o boot)]\n'
         printf '%s\n' "${BOOT_DOMMEMSTAT:-indisponível}"
-        printf -- '[VM KVM - Uso efetivo dentro do Guest logo após o boot (free -m)]\n'
+        printf -- '[VM KVM - Guest free -m (logo após o boot)]\n'
         printf '%s\n' "${BOOT_GUEST_FREE:-indisponível}"
-        printf -- '[VM KVM - Tempo de inicialização completa do sistema logo após o boot (systemd-analyze)]\n'
+        printf -- '[VM KVM - systemd-analyze (logo após o boot)]\n'
         printf '%s\n' "${BOOT_SYSTEMD:-indisponível}"
 
-        printf -- '\n[VM KVM - Estatísticas e RSS no Host após as Tarefas 3 e 4 (virsh dommemstat)]\n'
+        printf -- '\n[VM KVM - Host dommemstat (após Tarefas 3 e 4)]\n'
         virsh dommemstat vm_demo
-        printf -- '[VM KVM - Uso efetivo dentro do Guest após as Tarefas 3 e 4 (free -m)]\n'
+        printf -- '[VM KVM - Guest free -m (após Tarefas 3 e 4)]\n'
         if run_in_guest "vm_demo" "free -m" && \
-           printf -- '[VM KVM - Tempo de inicialização completa do sistema após as Tarefas 3 e 4 (systemd-analyze)]\n' && \
+           printf -- '[VM KVM - systemd-analyze (após Tarefas 3 e 4)]\n' && \
            run_in_guest "vm_demo" "systemd-analyze"; then
             vm_ok=1
         fi
     else
-        log_err "vm_demo não está ativa para comparação na Tarefa 5."
+        log_err "vm_demo inativa para coleta na Tarefa 5."
     fi
-
-    printf '\n--- Distinção Conceitual (Docker vs. VM KVM) ---\n'
-    printf -- '- Tempo: "time docker run" mede criação/retorno do processo do contêiner no kernel do host; "systemd-analyze" mede o boot do kernel e userspace da VM; o tempo de parede (virsh start -> 1ª resposta) inclui firmware, bootloader, SO e conexão do console.\n'
-    printf -- '- Memória: "memory.current" / "MEM USAGE" (Docker) e "rss" / "used" (VM logo após o boot) refletem uso efetivo limpo; o RSS após as Tarefas 3 e 4 tende a crescer pelas páginas tocadas durante os benchmarks de disco; "Max memory" / "Used memory" (VM) e "HostConfig.Memory" / "memory.max" (Docker) referem-se à alocação ou teto configurado.\n'
 
     if [[ "$docker_ok" -eq 1 && "$vm_ok" -eq 1 ]]; then
         TAREFA_5_STATUS="OK"
-        log_ok "Tarefa 5 validada."
+        log_ok "Tarefa 5 concluída."
     elif [[ "$docker_ok" -eq 1 || "$vm_ok" -eq 1 ]]; then
         TAREFA_5_STATUS="PARCIAL"
         log_warn "Tarefa 5 concluída parcialmente."
@@ -1462,13 +1423,12 @@ HostConfig.Memory (limite configurado): {{.HostConfig.Memory}} bytes'
 printf '================================================================================\n'
 printf '          LABORATÓRIO PRÁTICO: VIRTUALIZAÇÃO E CONTÊINERES\n'
 printf '================================================================================\n'
-printf 'Arquivo de saída desta execução: %s\n' "$OUTPUT_FILE"
-printf 'Formato de nomeação: resultado.txt (ou resultado_YYYYMMDD_HHMMSS.txt se já existir)\n'
+printf 'Arquivo de saída: %s\n' "$OUTPUT_FILE"
 
-printf '\n[0. Ambiente] Verificando Dependências, Recursos e Especificações do Host\n'
+printf '\n[0. Ambiente] Verificação de Dependências, Recursos e Host\n'
 check_packages_and_commands
 
-printf '\n--- Registro do Ambiente (Host) ---\n'
+printf '\n--- Especificações do Host ---\n'
 date
 uname -a
 lsb_release -a 2>/dev/null || cat /etc/os-release
