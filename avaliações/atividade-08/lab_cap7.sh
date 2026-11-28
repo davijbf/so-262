@@ -28,7 +28,7 @@ fi
 MIN_RAM_MIB="${MIN_RAM_MIB:-4096}"
 MIN_DISK_MIB="${MIN_DISK_MIB:-20480}"
 CRITICAL_DISK_MIB="${CRITICAL_DISK_MIB:-6144}"
-BENCH_RUNS="${BENCH_RUNS:-3}"
+BENCH_RUNS="${BENCH_RUNS:-5}"
 GUEST_LOGIN_TIMEOUT="${GUEST_LOGIN_TIMEOUT:-240}"
 GUEST_TCG_LOGIN_TIMEOUT="${GUEST_TCG_LOGIN_TIMEOUT:-360}"
 GUEST_CMD_TIMEOUT="${GUEST_CMD_TIMEOUT:-240}"
@@ -981,7 +981,7 @@ run_task_2() {
         --name vm_demo \
         --memory 2048 \
         --vcpus 2 \
-        --cpu qemu64 \
+        --cpu qemu64,-svm \
         --disk "${DISK_VM_DEMO},device=disk,bus=virtio" \
         --disk "${DISK_VIRTIO_DED},format=raw,device=disk,bus=virtio,cache=none,driver.io=native" \
         --disk "${DISK_SATA_DED},format=raw,device=disk,bus=sata,cache=none,driver.io=native" \
@@ -1022,7 +1022,7 @@ run_task_2() {
         --name vm_tcg \
         --memory 2048 \
         --vcpus 2 \
-        --cpu qemu64 \
+        --cpu qemu64,-svm \
         --disk "${DISK_VM_TCG},device=disk,bus=virtio" \
         --os-variant "$os_variant" \
         --network network=default,model=virtio \
